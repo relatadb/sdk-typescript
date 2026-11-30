@@ -1,9 +1,13 @@
 name: Publish to npm
 
-# Two release channels (sdks/README-v3-migration.md, "Release channels"):
-#   main -> 2.x line. Push or dispatch: bump the patch and publish under the
-#           npm dist-tag `latest` (unchanged behaviour).
-#   v3   -> 3.x line. Dispatch ONLY, with an explicit 3.x `version` input
+# Release channels (sdks/README-v3-migration.md, "Release channels"):
+#   main -> 3.x line (since 3.0 GA, 2026-12-01). Push or dispatch: publish
+#           EXACTLY the package.json version under `latest`; no bump, so the
+#           SDK version stays equal to the server version. Skips a version
+#           already on npm.
+#   v2   -> 2.x maintenance line. Dispatch ONLY: bump the patch and publish
+#           under the dist-tag `v2-latest` (never `latest`).
+#   v3   -> 3.x pre-release line. Dispatch ONLY, with an explicit 3.x `version` input
 #           (e.g. 3.0.0-rc.1). Published under the dist-tag `v3-latest`,
 #           never `latest`, so 2.x users are not moved to 3.0 by `npm install`.
 #           (Not `v3`: npm refuses any dist-tag that is a valid semver range,
@@ -51,6 +55,14 @@ jobs:
               echo "channel=main" >> "$GITHUB_OUTPUT"
               echo "dist_tag=latest" >> "$GITHUB_OUTPUT"
               ;;
+            v2)
+              if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+                echo "::error::The v2 channel publishes only by manual dispatch."
+                exit 1
+              fi
+              echo "channel=v2" >> "$GITHUB_OUTPUT"
+              echo "dist_tag=v2-latest" >> "$GITHUB_OUTPUT"
+              ;;
             v3)
               if ! printf '%s' "$INPUT_VERSION" | grep -Eq '^3\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
                 echo "::error::The v3 channel needs a 3.x 'version' input, e.g. 3.0.0-rc.1 (got '${INPUT_VERSION}')."
@@ -60,14 +72,29 @@ jobs:
               echo "dist_tag=v3-latest" >> "$GITHUB_OUTPUT"
               ;;
             *)
-              echo "::error::Publishing runs only from main (2.x) or v3 (3.x), not '${GITHUB_REF_NAME}'."
+              echo "::error::Publishing runs only from main (3.x), v2 (2.x) or v3 (3.x pre-release), not '${GITHUB_REF_NAME}'."
               exit 1
               ;;
           esac
 
-      - name: Bump patch version (main)
-        id: bump
+      - name: Use the package.json version (main)
+        id: exact
         if: steps.channel.outputs.channel == 'main'
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://registry.npmjs.org/@zysec-ai%2frelata-sdk/${VERSION}")
+          if [ "$CODE" = "200" ]; then
+            echo "Version ${VERSION} already on npm — skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Publishing ${VERSION} as it is in package.json."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump patch version (v2)
+        id: bump
+        if: steps.channel.outputs.channel == 'v2'
         run: |
           CURRENT=$(node -p "require('./package.json').version")
           PREFIX="${CURRENT%.*}"
@@ -118,11 +145,11 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
       - name: Install, test, build
-        if: steps.bump.outputs.skip != 'true' && steps.v3ver.outputs.skip != 'true'
+        if: steps.exact.outputs.skip != 'true' && steps.bump.outputs.skip != 'true' && steps.v3ver.outputs.skip != 'true'
         run: npm ci && npm test && npm run build
 
       - name: Publish
-        if: steps.bump.outputs.skip != 'true' && steps.v3ver.outputs.skip != 'true'
+        if: steps.exact.outputs.skip != 'true' && steps.bump.outputs.skip != 'true' && steps.v3ver.outputs.skip != 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           DIST_TAG: ${{ steps.channel.outputs.dist_tag }}
