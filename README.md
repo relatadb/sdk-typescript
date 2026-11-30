@@ -4,7 +4,7 @@ TypeScript client for the [Relata DB](https://relatadb.dev) data engine — onto
 governed workloads. Zero runtime dependencies (native `fetch` only), typed
 responses, fluent query builder, a Mem0-style governed memory client, and 12+ typed
 v1.1 clients that mirror the server's REST surface — all with full transport
-hardening (RFC 7807 problem+json, `X-Request-ID`, retry, multi-tenant headers).
+hardening (RFC 7807 problem+json, `X-Request-ID`, retry, tenant headers).
 
 Compatible with Node.js 18+, Deno, Bun, and browser environments.
 
@@ -57,7 +57,7 @@ import { createClient } from "@zysec-ai/relata-sdk";
 const relata = createClient("http://localhost:9090", {
   bearerToken: process.env.RELATA_TOKEN,   // required when server sets RELATA_BEARER_TOKEN
   defaultPurpose: "analytics",              // required — every query must declare a purpose
-  tenant: "org-acme",                       // X-Relata-Tenant-Id (multi-tenant)
+  tenant: "default",                        // X-Relata-Tenant-Id (3.0: only "default")
   timeoutMs: 15_000,
   maxRetries: 3,                            // retry on 502/503/504 + network errors
 });
@@ -154,7 +154,7 @@ const relata = createClient("http://localhost:9090", {
   bearerToken: "...",
   defaultPurpose: "analytics",
   timeoutMs: 30_000,
-  tenant: "org-acme",         // X-Relata-Tenant-Id
+  tenant: "default",          // X-Relata-Tenant-Id (3.0: only "default")
   actingAs: "user-bob",       // X-Acting-As (delegation)
   delegatedBy: "user-alice",  // X-Delegated-By
   maxRetries: 3,              // retry 502/503/504 + network errors
@@ -215,19 +215,21 @@ relata.select("Person").purpose("audit").execute();
 Common values: `"analytics"`, `"operations"`, `"security_incident"`,
 `"compliance_review"`, `"audit"`.
 
-### Multi-tenant + delegation headers
+### Tenant + delegation headers
+
+Relata DB 3.0 is single-tenant: omit the tenant or use `"default"`; any other value is refused with 403. Multi-tenancy is Relata Enterprise DB.
 
 ```typescript
 const relata = createClient(url, {
   bearerToken: token,
-  tenant: "org-acme",           // X-Relata-Tenant-Id
+  tenant: "default",            // X-Relata-Tenant-Id
   actingAs: "user-bob",         // X-Acting-As
   delegatedBy: "user-alice",    // X-Delegated-By
 });
 ```
 
 Without a token the SDK runs as the built-in `api-user` principal — fine for local dev,
-not for production multi-tenant.
+not for production.
 
 ### Retry behaviour
 
@@ -455,7 +457,7 @@ untyped `RelataClient`. TypeScript is async-native, so every method returns a `P
 ```typescript
 import { createClient, GovernanceClient, McpClient, AuditClient } from "@zysec-ai/relata-sdk";
 
-const relata = createClient(url, { bearerToken: token, defaultPurpose: "compliance", tenant: "acme" });
+const relata = createClient(url, { bearerToken: token, defaultPurpose: "compliance" });
 const gov    = GovernanceClient.fromClient(relata);
 const mcp    = McpClient.fromClient(relata);
 const audit  = AuditClient.fromClient(relata);
