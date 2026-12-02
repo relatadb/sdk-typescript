@@ -1054,10 +1054,12 @@ export class RelataClient {
   async graphShortestPath(
     fromId: string,
     toId: string,
-    opts: { maxHops?: number } = {},
+    opts: { maxHops?: number; asOf?: string | number; asOfSystem?: string | number } = {},
   ): Promise<Record<string, unknown>> {
     const p = new URLSearchParams({ from: fromId, to: toId });
     if (opts.maxHops !== undefined) p.set("max_hops", String(opts.maxHops));
+    if (opts.asOf !== undefined) p.set("as_of", String(opts.asOf));
+    if (opts.asOfSystem !== undefined) p.set("as_of_system", String(opts.asOfSystem));
     return this.#get(`/v1/graph/shortest-path?${p.toString()}`);
   }
 
@@ -1067,12 +1069,20 @@ export class RelataClient {
    */
   async graphTraverse(
     fromId: string,
-    opts: { direction?: string; maxDepth?: number; limit?: number } = {},
+    opts: {
+      direction?: string;
+      maxDepth?: number;
+      limit?: number;
+      asOf?: string | number;
+      asOfSystem?: string | number;
+    } = {},
   ): Promise<Record<string, unknown>> {
     const p = new URLSearchParams({ from: fromId });
     if (opts.direction !== undefined) p.set("direction", opts.direction);
     if (opts.maxDepth !== undefined) p.set("max_depth", String(opts.maxDepth));
     if (opts.limit !== undefined) p.set("limit", String(opts.limit));
+    if (opts.asOf !== undefined) p.set("as_of", String(opts.asOf));
+    if (opts.asOfSystem !== undefined) p.set("as_of_system", String(opts.asOfSystem));
     return this.#get(`/v1/graph/traverse?${p.toString()}`);
   }
 
