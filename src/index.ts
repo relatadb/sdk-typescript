@@ -68,6 +68,7 @@
 // ---------------------------------------------------------------------------
 
 export { RelataClient } from "./client.ts";
+export type { LinkProperties } from "./client.ts";
 export { decodeDeletionProgress, decodeDeletionProgressResponse } from "./deletion-receipt.ts";
 export type { ExactDeletionProgress, ExactReceiptValue } from "./deletion-receipt.ts";
 export { analyzeDnsTunnelRows, dnsTunnelDetect } from "./dns-tunnel.ts";

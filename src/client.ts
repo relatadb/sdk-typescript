@@ -161,6 +161,9 @@ export function buildSimilarImageSql(
  * Create via `new RelataClient(options)` or the convenience factory
  * `createClient(url, options?)`.
  */
+/** Relationship properties on a native link: a flat map of string, boolean or finite number values. */
+export type LinkProperties = Record<string, string | number | boolean>;
+
 export class RelataClient {
   readonly #baseUrl: string;
   readonly #adminBaseUrl: string | undefined;
@@ -783,13 +786,20 @@ export class RelataClient {
     return this.#post("/v1/ontology/enrichment-rules", rules);
   }
 
-  /** Create a typed governed link (edge) between two objects. */
+  /**
+   * Create a typed governed link (edge) between two objects. `properties` is an
+   * optional flat map of relationship properties: up to 64 entries, names 1-128
+   * bytes not starting with `_`, values a string of up to 4096 bytes, a boolean
+   * or a finite number. The server refuses anything else with 400
+   * `invalid-link-properties`.
+   */
   async createLink(params: {
     linkName: string;
     sourceId: string;
     sourceType: string;
     targetId: string;
     targetType: string;
+    properties?: LinkProperties;
   }): Promise<Record<string, unknown>> {
     return this.#post("/v1/links", {
       link_name: params.linkName,
@@ -797,6 +807,7 @@ export class RelataClient {
       source_type: params.sourceType,
       target_id: params.targetId,
       target_type: params.targetType,
+      ...(params.properties !== undefined ? { properties: params.properties } : {}),
     });
   }
 
@@ -817,6 +828,7 @@ export class RelataClient {
       targetId: string;
       targetType: string;
       weight?: number;
+      properties?: LinkProperties;
     }>,
     opts: { idempotencyKey?: string; durability?: "sync" | "async" } = {},
   ): Promise<Record<string, unknown>> {
@@ -833,6 +845,7 @@ export class RelataClient {
           target_id: e.targetId,
           target_type: e.targetType,
           ...(e.weight !== undefined ? { weight: e.weight } : {}),
+          ...(e.properties !== undefined ? { properties: e.properties } : {}),
         })),
       },
       undefined,
