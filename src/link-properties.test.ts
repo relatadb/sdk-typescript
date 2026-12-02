@@ -41,3 +41,17 @@ test("#6922: listLinks sends only the given filters, encoded", async () => {
     "/v1/links?link_name=KNOWS&source_id=p+1&as_of_system=5&cursor=c%261&limit=10",
   ]);
 });
+
+test("#6601: createLink, createLinks and deleteLink send valid time only when given", async () => {
+  const { c, seen } = setup();
+  await c.createLink({ linkName: "KNOWS", ...ends, validFrom: "2024-01-10T00:00:00Z", validTo: 5 });
+  await c.createLinks([{ linkName: "KNOWS", ...ends, validFrom: 1 }]);
+  await c.deleteLink({ linkName: "KNOWS", sourceId: "p1", targetId: "p2" });
+  await c.deleteLink({ linkName: "KNOWS", sourceId: "p1", targetId: "p2", validTo: "2025-03-01" });
+  assert.deepEqual(seen, [
+    ["/v1/links", { link_name: "KNOWS", ...wire, valid_from: "2024-01-10T00:00:00Z", valid_to: 5 }],
+    ["/v1/links/batch", { edges: [{ link_name: "KNOWS", ...wire, valid_from: 1 }] }],
+    ["/v1/links", { link_name: "KNOWS", source_id: "p1", target_id: "p2" }],
+    ["/v1/links", { link_name: "KNOWS", source_id: "p1", target_id: "p2", valid_to: "2025-03-01" }],
+  ]);
+});

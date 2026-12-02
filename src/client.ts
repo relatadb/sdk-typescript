@@ -800,6 +800,10 @@ export class RelataClient {
     targetId: string;
     targetType: string;
     properties?: LinkProperties;
+    /** Valid-time start: integer nanoseconds or UTC ISO-8601; default now. */
+    validFrom?: string | number;
+    /** Valid-time end, after `validFrom`; omit for an open relationship. */
+    validTo?: string | number;
   }): Promise<Record<string, unknown>> {
     return this.#post("/v1/links", {
       link_name: params.linkName,
@@ -808,6 +812,8 @@ export class RelataClient {
       target_id: params.targetId,
       target_type: params.targetType,
       ...(params.properties !== undefined ? { properties: params.properties } : {}),
+      ...(params.validFrom !== undefined ? { valid_from: params.validFrom } : {}),
+      ...(params.validTo !== undefined ? { valid_to: params.validTo } : {}),
     });
   }
 
@@ -829,6 +835,8 @@ export class RelataClient {
       targetType: string;
       weight?: number;
       properties?: LinkProperties;
+      validFrom?: string | number;
+      validTo?: string | number;
     }>,
     opts: { idempotencyKey?: string; durability?: "sync" | "async" } = {},
   ): Promise<Record<string, unknown>> {
@@ -846,6 +854,8 @@ export class RelataClient {
           target_type: e.targetType,
           ...(e.weight !== undefined ? { weight: e.weight } : {}),
           ...(e.properties !== undefined ? { properties: e.properties } : {}),
+          ...(e.validFrom !== undefined ? { valid_from: e.validFrom } : {}),
+          ...(e.validTo !== undefined ? { valid_to: e.validTo } : {}),
         })),
       },
       undefined,
@@ -887,10 +897,20 @@ export class RelataClient {
     return this.#get(`/v1/links${suffix}`);
   }
 
-  /** Close matching current native edges in the caller's tenant; preserves history. */
-  async deleteLink(params: { linkName: string; sourceId: string; targetId: string }): Promise<Record<string, unknown>> {
+  /**
+   * Close matching current native edges in the caller's tenant; preserves history.
+   * With `validTo`, record that the relationship ended at that valid time instead
+   * (the edge stays visible before it).
+   */
+  async deleteLink(params: {
+    linkName: string;
+    sourceId: string;
+    targetId: string;
+    validTo?: string | number;
+  }): Promise<Record<string, unknown>> {
     return this.#send("DELETE", "/v1/links", {
       link_name: params.linkName, source_id: params.sourceId, target_id: params.targetId,
+      ...(params.validTo !== undefined ? { valid_to: params.validTo } : {}),
     }, undefined);
   }
 
