@@ -339,3 +339,80 @@ test("ObjectClient.deleteWhere: DELETE /v1/objects/{type} with a where body; bla
   await assert.rejects(() => blank.client.deleteWhere("Doc", "  "), TypeError);
   assert.equal(blank.calls.length, 0);
 });
+
+test("ObjectClient.changes: sends several types, waitMs and values (#6603)", async () => {
+  const seen: string[] = [];
+  const fakeFetch = async (url: string, _init?: RequestInit): Promise<Response> => {
+    seen.push(String(url));
+    return new Response(
+      JSON.stringify({ feedId: "f", events: [], nextCursor: "f:3", hasMore: false, head: 3, withheld: 0 }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  const client = new ObjectClient({
+    baseUrl: "http://localhost:9090",
+    bearerToken: "t",
+    fetch: fakeFetch as typeof globalThis.fetch,
+  });
+  await client.changes({
+    type: ["Doc", "Account"],
+    waitMs: 20000,
+    includeValues: true,
+    fields: ["name", "status"],
+  });
+  const params = new URL(seen[0]!).searchParams;
+  assert.equal(params.get("type"), "Doc,Account");
+  assert.equal(params.get("wait_ms"), "20000");
+  assert.equal(params.get("include"), "values");
+  assert.equal(params.get("fields"), "name,status");
+});
+
+test("ObjectClient.followChanges: long-polls with waitMs once caught up (#6603)", async () => {
+  const seen: URLSearchParams[] = [];
+  const fakeFetch = async (url: string, _init?: RequestInit): Promise<Response> => {
+    const params = new URL(String(url)).searchParams;
+    seen.push(params);
+    const n = seen.length;
+    return new Response(
+      JSON.stringify({ feedId: "f", events: [{ eventId: `f:${n}` }], nextCursor: `f:${n}`, hasMore: false }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  const client = new ObjectClient({
+    baseUrl: "http://localhost:9090",
+    bearerToken: "t",
+    fetch: fakeFetch as typeof globalThis.fetch,
+  });
+  const ac = new AbortController();
+  const began = Date.now();
+  for await (const page of client.followChanges({ signal: ac.signal, waitMs: 15000, pollIntervalSeconds: 60 })) {
+    if (page.nextCursor === "f:2") ac.abort();
+  }
+  assert.ok(Date.now() - began < 5000, "no client-side poll sleep while long-polling");
+  assert.equal(seen[0]!.get("wait_ms"), null, "the first read does not wait");
+  assert.equal(seen[1]!.get("wait_ms"), "15000");
+  assert.equal(seen[1]!.get("cursor"), "f:1");
+});
+
+test("ObjectClient.followChanges: paces an empty long-poll that returns early (#6603)", async () => {
+  let calls = 0;
+  const fakeFetch = async (): Promise<Response> => {
+    calls += 1;
+    const events = calls === 1 ? [{ eventId: "f:1" }] : [];
+    return new Response(JSON.stringify({ feedId: "f", events, nextCursor: "f:1", hasMore: false }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const client = new ObjectClient({
+    baseUrl: "http://localhost:9090",
+    bearerToken: "t",
+    fetch: fakeFetch as typeof globalThis.fetch,
+  });
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 350);
+  for await (const _page of client.followChanges({ signal: ac.signal, waitMs: 15000, pollIntervalSeconds: 0.1 })) {
+    // drain
+  }
+  assert.ok(calls <= 6, `an early empty long-poll spun: ${calls} requests in 350ms`);
+});

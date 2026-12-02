@@ -32,15 +32,27 @@ export interface ChangesOptions {
   cursor?: string;
   /** Events per page, 1 to 1000 (server default 100). */
   limit?: number;
-  /** Only events of this object type. */
-  type?: string;
+  /** Only events of this object type, or of any of these types (#6603). */
+  type?: string | string[];
   /** `latest`: with no cursor, skip history and return the current position. */
   start?: "latest";
+  /**
+   * Long-poll (#6603): with nothing past the cursor, the server waits up to
+   * this many milliseconds (max 25000) for an event before answering.
+   */
+  waitMs?: number;
+  /** Add each object's current row, read now and masked like `GET /v1/objects` (#6603). */
+  includeValues?: boolean;
+  /** With `includeValues`, only these fields. */
+  fields?: string[];
 }
 
 /** Options for {@link ObjectClient.followChanges}. */
 export interface FollowChangesOptions extends ChangesOptions {
-  /** Seconds to wait before polling again once caught up (default 1). */
+  /**
+   * Seconds to wait before polling again once caught up (default 1). Ignored
+   * when `waitMs` is set: the follower then long-polls the server instead.
+   */
   pollIntervalSeconds?: number;
   /** Consecutive transient failures tolerated before the error is thrown (default 8). */
   maxReconnects?: number;
@@ -83,6 +95,14 @@ export interface ChangeEvent {
   commitId: string;
   opIndex: number;
   committedAtNs: number;
+  /** With `includeValues`: the object's current row, masked like an object read (#6603). */
+  values?: RelataRow;
+  /** With `includeValues`: the version of `values` (may be newer than `version`). */
+  valuesVersion?: number;
+  /** With `includeValues`: why there are no values (`deleted`, `erased`, `link`, `not_found`, `too_large`). */
+  valuesOmitted?: "deleted" | "erased" | "link" | "not_found" | "too_large";
+  /** The object was erased; `id` is an opaque marker. */
+  erased?: boolean;
 }
 
 export interface ChangesPage {
@@ -95,6 +115,8 @@ export interface ChangesPage {
   withheld: number;
   /** Events whose durable journal row failed (served from memory only). */
   journalFailures?: number;
+  /** When this feed history began capturing, ns UTC (#6603). */
+  feedStartedAtNs?: number;
 }
 
 export interface CommitOperation {
@@ -365,8 +387,15 @@ export class ObjectClient extends TypedClientBase {
     const params: Record<string, string | number | undefined> = {};
     if (opts.cursor !== undefined) params["cursor"] = opts.cursor;
     if (opts.limit !== undefined) params["limit"] = opts.limit;
-    if (opts.type !== undefined) params["type"] = opts.type;
+    if (opts.type !== undefined) {
+      params["type"] = Array.isArray(opts.type) ? opts.type.join(",") : opts.type;
+    }
     if (opts.start !== undefined) params["start"] = opts.start;
+    if (opts.waitMs !== undefined) params["wait_ms"] = opts.waitMs;
+    if (opts.includeValues) params["include"] = "values";
+    if (opts.fields !== undefined && opts.fields.length > 0) {
+      params["fields"] = opts.fields.join(",");
+    }
     return this._get<ChangesPage>(`/v1/changes${qs(params)}`);
   }
 
@@ -395,7 +424,8 @@ export class ObjectClient extends TypedClientBase {
    * Yields each non-empty page. The cursor advances only after the consumer
    * asks for the next page, so persist `page.nextCursor` once its events are
    * processed and pass it back as `cursor` after a crash (at-least-once, no
-   * gap). When caught up it waits `pollIntervalSeconds`. A transient failure
+   * gap). When caught up it waits `pollIntervalSeconds`, or with `waitMs` set
+   * (#6603) long-polls the server instead of waiting. A transient failure
    * (network loss, 429, 5xx) is retried from the last delivered cursor with
    * exponential backoff (honouring a server `retryAfterSeconds`); after
    * `maxReconnects` consecutive failures the last error is thrown. Any other
@@ -412,14 +442,18 @@ export class ObjectClient extends TypedClientBase {
       reconnectBackoffSeconds = 0.5,
       maxBackoffSeconds = 30,
       signal,
+      waitMs,
       ...feed
     } = opts;
     let next: ChangesOptions = { ...feed };
     let failures = 0;
+    let caughtUp = false;
     while (!signal?.aborted) {
       let page: ChangesPage;
+      const waited = caughtUp && waitMs !== undefined;
+      const began = Date.now();
       try {
-        page = await this.changes(next);
+        page = await this.changes(waited ? { ...next, waitMs } : next);
       } catch (err) {
         const transient = err instanceof RelataError && TRANSIENT_STATUS.has(err.statusCode);
         if (!transient || failures >= maxReconnects) throw err;
@@ -433,7 +467,14 @@ export class ObjectClient extends TypedClientBase {
       const { start: _start, ...rest } = next;
       next = { ...rest, cursor: page.nextCursor };
       if (page.events.length > 0) yield page;
-      if (!page.hasMore) await sleepSeconds(pollIntervalSeconds, signal);
+      caughtUp = !page.hasMore;
+      if (caughtUp && waitMs === undefined) {
+        await sleepSeconds(pollIntervalSeconds, signal);
+      } else if (waited && page.events.length === 0) {
+        // An empty long-poll that returned early (a server that does not wait)
+        // must not spin: pace it like a plain poll.
+        await sleepSeconds(pollIntervalSeconds - (Date.now() - began) / 1000, signal);
+      }
     }
   }
 
