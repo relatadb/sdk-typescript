@@ -853,6 +853,40 @@ export class RelataClient {
     );
   }
 
+  /**
+   * List native edges visible at `(asOf, asOfSystem)`, default now
+   * (`GET /v1/links`). Times are integer nanoseconds or a UTC ISO-8601
+   * datetime. Each link carries `link_name`, `source_id`, `target_id`,
+   * `weight`, the four bi-temporal bounds and, when the edge has any,
+   * `properties` masked by cell policies. Pass `next_cursor` back as `cursor`
+   * for the next page; `limit` is 1-1000 (server default 100).
+   */
+  async listLinks(
+    params: {
+      linkName?: string;
+      sourceId?: string;
+      targetId?: string;
+      asOf?: string | number;
+      asOfSystem?: string | number;
+      cursor?: string;
+      limit?: number;
+    } = {},
+  ): Promise<{ links: Array<Record<string, unknown>>; next_cursor?: string }> {
+    const query = new URLSearchParams();
+    const set = (key: string, value: string | number | undefined) => {
+      if (value !== undefined) query.set(key, String(value));
+    };
+    set("link_name", params.linkName);
+    set("source_id", params.sourceId);
+    set("target_id", params.targetId);
+    set("as_of", params.asOf);
+    set("as_of_system", params.asOfSystem);
+    set("cursor", params.cursor);
+    set("limit", params.limit);
+    const suffix = query.size > 0 ? `?${query.toString()}` : "";
+    return this.#get(`/v1/links${suffix}`);
+  }
+
   /** Close matching current native edges in the caller's tenant; preserves history. */
   async deleteLink(params: { linkName: string; sourceId: string; targetId: string }): Promise<Record<string, unknown>> {
     return this.#send("DELETE", "/v1/links", {

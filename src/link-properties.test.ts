@@ -25,3 +25,19 @@ test("#6922: createLink and createLinks send properties only when given", async 
     ["/v1/links/batch", { edges: [{ link_name: "KNOWS", ...wire, weight: 2, properties: { verified: true } }] }],
   ]);
 });
+
+test("#6922: listLinks sends only the given filters, encoded", async () => {
+  const urls: string[] = [];
+  const f: typeof globalThis.fetch = async (input) => {
+    const u = new URL(String(input));
+    urls.push(u.pathname + u.search);
+    return Response.json({ links: [] });
+  };
+  const c = new RelataClient({ baseUrl: "http://example.invalid", fetch: f });
+  await c.listLinks();
+  await c.listLinks({ linkName: "KNOWS", sourceId: "p 1", asOfSystem: 5, cursor: "c&1", limit: 10 });
+  assert.deepEqual(urls, [
+    "/v1/links",
+    "/v1/links?link_name=KNOWS&source_id=p+1&as_of_system=5&cursor=c%261&limit=10",
+  ]);
+});
