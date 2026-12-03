@@ -341,7 +341,8 @@ test("Memory: percent-encodes memoryId in path segments", async () => {
 
 
 test("memory errors retain required problem and Retry-After metadata", async () => {
-  const { MemoryHttpError } = await import("./memory.ts");
+  // #7183: Memory throws the shared status-typed errors; a quota 429 is a QuotaError.
+  const { QuotaError, RateLimitedError } = await import("./errors.ts");
   const problem = { detail: "quota exceeded", code: "quota", type: "urn:relata:quota",
     retryable: true, query_id: "memory-query" };
   const memory = new Memory("http://x", { purpose: "p",
@@ -349,7 +350,8 @@ test("memory errors retain required problem and Retry-After metadata", async () 
       headers: { "content-type": "application/problem+json", "Retry-After": "11",
         "x-request-id": "memory-request" } })) as typeof globalThis.fetch });
   await assert.rejects(() => memory.add("payload"), (error: unknown) => {
-    assert.ok(error instanceof MemoryHttpError);
+    assert.ok(error instanceof QuotaError);
+    assert.ok(!(error instanceof RateLimitedError));
     assert.equal(error.statusCode, 429);
     assert.equal(error.retryAfterSeconds, 11);
     assert.equal(error.retryable, true);
@@ -357,14 +359,13 @@ test("memory errors retain required problem and Retry-After metadata", async () 
     assert.equal(error.typeUrl, "urn:relata:quota");
     assert.equal(error.queryId, "memory-query");
     assert.equal(error.requestId, "memory-request");
-    assert.deepEqual(error.body, problem);
     return true;
   });
   await memory.close();
 });
 
 test("memory non-object and malformed HTTP errors preserve status and header metadata", async () => {
-  const { MemoryHttpError } = await import("./memory.ts");
+  const { ServerError } = await import("./errors.ts");
   for (const body of ["null", "[]", "42", '"proxy error"', "{broken"]) {
     let calls = 0;
     const response = new Response(body, { status: 503, headers: {
@@ -375,11 +376,10 @@ test("memory non-object and malformed HTTP errors preserve status and header met
       return response;
     }) as typeof globalThis.fetch });
     await assert.rejects(() => memory.add("private source"), (error: unknown) => {
-      assert.ok(error instanceof MemoryHttpError);
+      assert.ok(error instanceof ServerError);
       assert.equal(error.statusCode, 503);
       assert.equal(error.retryAfterSeconds, 7);
       assert.equal(error.requestId, "proxy-request");
-      assert.deepEqual(error.body, {});
       return true;
     });
     assert.equal(calls, 1, "uncertain memory writes must not retry");

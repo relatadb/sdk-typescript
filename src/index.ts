@@ -49,7 +49,7 @@
  * ```
  *
  * **Key concepts**
- * - Every query must declare a `purpose` (e.g. `"analytics"`, `"audit"`).
+ * - A query may declare a `purpose` (e.g. `"analytics"`, `"audit"`); it is optional on the server.
  * - SQL is extended with `AS OF`, `WITH PROVENANCE`, `PATHS_BETWEEN`, `MATCH_FACE`,
  *   `LOOKUP_IDENTITY`, `HYBRID_SCORE`, `NETWORK_EXPAND`.
  * - Bearer token auth via `Authorization: Bearer <token>`.
@@ -127,6 +127,7 @@ export type {
 export {
   AuthError,
   BadRequestError,
+  ClientClosedError,
   ConflictError,
   ForbiddenError,
   NetworkError,
@@ -136,6 +137,7 @@ export {
   QuotaError,
   RateLimitedError,
   RelataError,
+  ResponseTooLargeError,
   ServerError,
   TimeoutError,
   ValidationError,

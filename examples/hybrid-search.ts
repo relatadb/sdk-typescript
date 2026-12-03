@@ -2,23 +2,25 @@
  * hybrid-search.ts — BM25 + vector fusion via `VectorClient.hybridSearch()` (#2678).
  *
  * `HYBRID_SEARCH` is the operator that makes Relata more than "yet another
- * vector DB" or "yet another BM25 engine": supply `queryText` (BM25 leg),
- * `queryEmbedding` (vector leg), or both — when both are present the server
- * fuses the two rankings via reciprocal rank fusion (ADR-175).
+ * vector DB" or "yet another BM25 engine": the query text drives the BM25 leg
+ * and a query vector drives the vector leg, and the server fuses the rankings
+ * via reciprocal rank fusion (ADR-175). `hybridSearch()` lets the server embed
+ * the text; `query(sql, { queryVector })` passes a ready vector instead, so
+ * the server makes no embedding call (ADR-0309).
  *
  * This walkthrough embeds a few short texts (`POST /v1/embed`, #1172), writes
  * them into a `Document` namespace with the embedding pre-computed in the
  * `_emb_text` slot (the caller-supplied convention, see
- * `docs/src/end-users/search.md`), then runs `hybridSearch` three ways —
- * BM25-only, vector-only, and fused — so the effect of fusion is visible
- * side by side.
+ * `docs/src/end-users/search.md`), then runs the search twice — server-embedded
+ * text, and the same SQL with a caller-supplied query vector.
  *
  * Run:
- *   RELATA_TOKEN=secret \
+ *   RELATA_TOKEN=<api key from `relata token create`> \
  *     node --experimental-strip-types examples/hybrid-search.ts
  */
 
 import { createClient, VectorClient } from "../src/index.ts";
+import { buildHybridSearchSql } from "../src/vectors.ts";
 import { banner, exitOnRelataError, loadEnv, out, step } from "./_helpers.ts";
 
 const { url, token } = loadEnv();
@@ -60,29 +62,16 @@ async function main(): Promise<void> {
   await relata.namespace("Document").write(rows);
   out(`  wrote ${rows.length} rows with pre-computed _emb_text embeddings`);
 
-  step("2. BM25-only: queryText='graph retrieval'");
+  step("2. hybridSearch: queryText='graph retrieval' (server embeds the text)");
   printHits(await vectors.hybridSearch("Document", { queryText: "graph retrieval", k: 5 }));
 
-  step("3. Vector-only: nearest neighbour to doc-2's embedding");
-  const { embedding: queryEmbedding } = await vectors.embed("approximate nearest neighbour search");
-  printHits(
-    await vectors.hybridSearch("Document", {
-      queryEmbedding,
-      embeddingSlot: "_emb_text",
-      k: 5,
-    }),
+  step("3. Same search with a caller-supplied query vector (no server embedding call)");
+  const { embedding: queryVector } = await vectors.embed("graph retrieval with vectors");
+  const fused = await relata.query<Record<string, unknown>>(
+    buildHybridSearchSql("Document", "graph retrieval", { k: 5 }),
+    { queryVector },
   );
-
-  step("4. Fused: queryText + queryEmbedding together (ADR-175 reciprocal rank fusion)");
-  const { embedding: fusedEmbedding } = await vectors.embed("graph retrieval with vectors");
-  printHits(
-    await vectors.hybridSearch("Document", {
-      queryText: "graph retrieval",
-      queryEmbedding: fusedEmbedding,
-      embeddingSlot: "_emb_text",
-      k: 5,
-    }),
-  );
+  printHits(fused.rows);
 }
 
 await main().catch(exitOnRelataError);

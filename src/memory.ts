@@ -26,12 +26,12 @@
 import {
   assertNotRedirected,
   httpProblemMetadata,
+  mapHttpError,
   mcpErrorText,
   RelataError,
   NetworkError,
   PurposeError,
   TimeoutError,
-  ResponseTooLargeError,
 } from "./errors.ts";
 import { readCappedResponseBody } from "./_body.ts";
 import { parseEmbeddingFlag, warnIfLexical } from "./embedding-flag.ts";
@@ -51,11 +51,14 @@ export interface MemoryOptions {
    * **Required and non-empty** — constructing a `Memory` without one throws.
    */
   purpose: string;
-  /** Optional bearer token (required when the server sets `RELATA_BEARER_TOKEN`). */
+  /** Optional API key from `relata token create`, sent as `Authorization: Bearer`. */
   bearerToken?: string;
   /** Default session id applied to `add`/`search` when not overridden per call. */
   sessionId?: string;
-  /** Per-request timeout in milliseconds. `0` means no timeout (default). */
+  /**
+   * Per-request timeout in milliseconds. Defaults to 30 000, the same as
+   * `RelataClient` (#7183); `0` disables the timeout.
+   */
   timeoutMs?: number;
   /** Maximum buffered HTTP error body bytes; default 64 MiB. Positive overrides only. */
   maxResponseBytes?: number;
@@ -219,7 +222,7 @@ export class Memory {
     this.#bearerToken = options.bearerToken;
     this.#purpose = options.purpose;
     this.#sessionId = options.sessionId ?? "";
-    this.#timeoutMs = options.timeoutMs ?? 0;
+    this.#timeoutMs = options.timeoutMs ?? 30000;
     this.#maxResponseBytes = options.maxResponseBytes !== undefined
       && Number.isSafeInteger(options.maxResponseBytes) && options.maxResponseBytes > 0
       ? options.maxResponseBytes : DEFAULT_MAX_RESPONSE_BYTES;
@@ -652,22 +655,22 @@ export class Memory {
               : typeof err["message"] === "string"
                 ? err["message"]
                 : mcpErrorText(err) ?? `HTTP ${response.status}`;
-        // Preserve HTTP problem/header metadata in the existing typed error;
-        // this path never automatically retries a potentially committed write.
-        throw new MemoryHttpError(
-          response.status,
-          serverMessage,
-          err,
-          response.headers.get("x-request-id") ?? undefined,
-          response.headers,
-        );
+        // #7183: the shared status-typed errors (AuthError, ForbiddenError,
+        // QuotaError, RateLimitedError, ServerError, …) with the problem/header
+        // metadata, as RelataClient throws. This path never automatically
+        // retries a potentially committed write.
+        const metadata = httpProblemMetadata(err, response.headers);
+        throw mapHttpError(response.status, serverMessage, {
+          ...metadata,
+          requestId: metadata.requestId ?? response.headers.get("x-request-id") ?? undefined,
+        });
       }
       const payload: unknown = isJson
         ? await response.json()
         : { error: await response.text() };
       return (payload ?? {}) as Record<string, unknown>;
     } catch (err) {
-      if (err instanceof MemoryHttpError || err instanceof ResponseTooLargeError) throw err;
+      if (err instanceof RelataError && !(err instanceof NetworkError)) throw err;
       if (err instanceof NetworkError) throw err;
       if (err instanceof Error && this.#isAbortError(err)) {
         throw new TimeoutError(this.#timeoutMs);
@@ -695,11 +698,9 @@ export class Memory {
 // ---------------------------------------------------------------------------
 
 /**
- * @internal
- * Typed error thrown by {@link Memory} when the server returns a non-2xx
- * response. Carries the RFC 7807 fields the server emits so callers can
- * inspect `code`, `retryable`, `requestId`, etc. without depending on the
- * core `mapHttpError` dispatcher.
+ * @deprecated {@link Memory} now throws the shared status-typed errors from
+ * `mapHttpError` (#7183); this class is no longer thrown and is kept only so
+ * existing imports still compile.
  */
 export class MemoryHttpError extends RelataError {
   readonly body: Record<string, unknown>;

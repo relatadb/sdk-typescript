@@ -36,6 +36,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "typecheck:examples": "tsc -p tsconfig.examples.json",
     "build": "tsup",
     "prepublishOnly": "npm run build",
     "test": "node --experimental-strip-types --test \"src/**/*.test.ts\""

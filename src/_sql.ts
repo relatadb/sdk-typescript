@@ -70,3 +70,37 @@ export function injectMatcherHint(sql: string, matcher?: Matcher): string {
   }
   return `/*+ matcher=${matcher} */ ${sql}`;
 }
+
+/**
+ * Rewrite `?` placeholders to `$1`, `$2`, … left to right (#7183), skipping
+ * `?` inside single-quoted string literals. Mirrors the Python SDK's
+ * `query_params`; the server only binds `$N` positional parameters (#1162).
+ */
+export function rewriteQuestionMarkParams(sql: string): string {
+  let out = "";
+  let n = 0;
+  let inString = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i] as string;
+    if (inString) {
+      out += ch;
+      if (ch === "\\" && i + 1 < sql.length) {
+        out += sql[i + 1] as string;
+        i++;
+      } else if (ch === "'") {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      inString = true;
+      out += ch;
+    } else if (ch === "?") {
+      n++;
+      out += `$${n}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}

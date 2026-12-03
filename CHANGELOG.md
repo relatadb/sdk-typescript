@@ -7,6 +7,31 @@ workspace `Cargo.toml`'s `[workspace.package].version`, mirrored into
 
 ## [Unreleased]
 
+### Fixed — purpose, durability and error mapping (#7183)
+
+- `graphql()` sends the per-call (`opts.purpose`) or client default purpose as
+  the `x-relata-purpose` header, the only place the server reads a GraphQL
+  purpose. Before, every GraphQL call was audited under `analytics`.
+- `IngestClient.bulk({ durability: "sync" })` sends `X-Relata-Durability: sync`
+  on the plain `POST /v1/ingest` route too, not only `/v1/ingest/bulk`.
+- `query` and `queryWithParams` no longer throw `PurposeError` client-side
+  when no purpose is set: PURPOSE is optional on the server, so the query is
+  sent without one.
+- The graph and identity helpers use the client's `defaultPurpose` before
+  falling back to `analytics`.
+- `queryWithParams` honours `dialect`, `queryVector` and `queryVectorModel`
+  and rewrites `?` placeholders (outside string literals) to `$N`.
+- A 429 whose code names a quota (`quota-exceeded`, `*-quota-exceeded`,
+  `REL_QUOTA`) throws `QuotaError`; a plain throttle throws `RateLimitedError`.
+- `ResponseTooLargeError` and `ClientClosedError` are exported. `Memory`
+  throws the shared typed errors (it no longer throws `MemoryHttpError`) and
+  times out after 30 s by default, like `RelataClient`.
+- `examples/hybrid-search.ts` uses the real `hybridSearch` options and passes
+  a ready vector through `query(sql, { queryVector })`;
+  `npm run typecheck:examples` type-checks it.
+- `spawnEphemeral()` mints an API key on the admin listener; the boot
+  `RELATA_BEARER_TOKEN` never authenticates data requests in 3.0.
+
 ### Added (#5689)
 
 - Every `POST /v1/ingest/bulk` (`IngestClient.bulk` with envelope options,
