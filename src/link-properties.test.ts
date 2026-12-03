@@ -55,3 +55,13 @@ test("#6601: createLink, createLinks and deleteLink send valid time only when gi
     ["/v1/links", { link_name: "KNOWS", source_id: "p1", target_id: "p2", valid_to: "2025-03-01" }],
   ]);
 });
+
+test("ADR-0321: createLinks sends on_conflict only when given", async () => {
+  const { c, seen } = setup();
+  await c.createLinks([{ linkName: "KNOWS", ...ends }]);
+  await c.createLinks([{ linkName: "KNOWS", ...ends }], { onConflict: "update" });
+  assert.deepEqual(seen, [
+    ["/v1/links/batch", { edges: [{ link_name: "KNOWS", ...wire }] }],
+    ["/v1/links/batch", { edges: [{ link_name: "KNOWS", ...wire }], on_conflict: "update" }],
+  ]);
+});

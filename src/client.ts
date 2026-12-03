@@ -819,12 +819,13 @@ export class RelataClient {
 
   /**
    * Bulk-create up to 5000 edges in one idempotent, durable request
-   * (`POST /v1/links/batch`). Edges are keyed by `(linkName, sourceId, targetId)`
-   * within the tenant: an existing current edge is reported as
-   * `already_present` and never written twice, so retrying after a timeout or
-   * crash cannot duplicate. `idempotencyKey` additionally replays the first
-   * response; `durability` is `"sync"` (server default when persistent) or
-   * `"async"`.
+   * (`POST /v1/links/batch`). Edge versions are keyed by `(linkName, sourceId,
+   * targetId, validFrom, validTo)` within the tenant: an existing version is
+   * reported as `already_present` and never written twice, so retrying after a
+   * timeout or crash cannot duplicate. `onConflict` is `"skip"` (server default)
+   * or `"update"`, which replaces a version whose weight or properties changed
+   * (`updated`). `idempotencyKey` additionally replays the first response;
+   * `durability` is `"sync"` (server default when persistent) or `"async"`.
    */
   async createLinks(
     edges: Array<{
@@ -838,7 +839,7 @@ export class RelataClient {
       validFrom?: string | number;
       validTo?: string | number;
     }>,
-    opts: { idempotencyKey?: string; durability?: "sync" | "async" } = {},
+    opts: { idempotencyKey?: string; durability?: "sync" | "async"; onConflict?: "skip" | "update" } = {},
   ): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = {};
     if (opts.idempotencyKey !== undefined) headers["Idempotency-Key"] = opts.idempotencyKey;
@@ -857,6 +858,7 @@ export class RelataClient {
           ...(e.validFrom !== undefined ? { valid_from: e.validFrom } : {}),
           ...(e.validTo !== undefined ? { valid_to: e.validTo } : {}),
         })),
+        ...(opts.onConflict !== undefined ? { on_conflict: opts.onConflict } : {}),
       },
       undefined,
       headers,
