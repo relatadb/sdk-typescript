@@ -470,7 +470,7 @@ export class ObjectClient extends TypedClientBase {
       caughtUp = !page.hasMore;
       if (caughtUp && waitMs === undefined) {
         await sleepSeconds(pollIntervalSeconds, signal);
-      } else if (waited && page.events.length === 0) {
+      } else if (caughtUp && waited && page.events.length === 0) {
         // An empty long-poll that returned early (a server that does not wait)
         // must not spin: pace it like a plain poll.
         await sleepSeconds(pollIntervalSeconds - (Date.now() - began) / 1000, signal);
