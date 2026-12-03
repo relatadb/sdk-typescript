@@ -10,7 +10,7 @@ import { createExactUsageFetch } from "../src/usage-precision.ts";
 
 // Install packages/ontology/v1/document-usage.json and grant this tenant
 // permission to append DocumentUsageEvent before running the example.
-const bearerToken = process.env["RELATA_BEARER_TOKEN"];
+const bearerToken = process.env["RELATA_API_KEY"]; // from `relata token create`
 const tenant = process.env["RELATA_TENANT"];
 if (!tenant) throw new Error("Set RELATA_TENANT to the destination tenant ID");
 const targetId = process.env["RELATA_USAGE_TARGET_ID"] ?? "report-42";

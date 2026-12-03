@@ -52,14 +52,20 @@ async function waitForPort(port: number, timeoutMs = 10_000): Promise<void> {
 async function main(): Promise<void> {
   const bin = process.env.RELATA_BIN ?? "relata";
   const port = await freePort();
-  const token = "relata-test";
+  const adminPort = await freePort();
+  // The server needs both tokens to start, but neither authenticates data
+  // requests in 3.0: the client uses an API key minted below (#7183).
+  const bootToken = "relata-test-boot";
+  const adminToken = "relata-test-admin";
 
   banner(`Spawning ${bin} serve on port ${port}`);
   const child = spawnProc(bin, ["serve"], {
     env: {
       ...process.env,
       RELATA_PORT: String(port),
-      RELATA_BEARER_TOKEN: token,
+      RELATA_ADMIN_BIND: `127.0.0.1:${adminPort}`,
+      RELATA_BEARER_TOKEN: bootToken,
+      RELATA_ADMIN_TOKEN: adminToken,
       RELATA_LOG_LEVEL: "warn",
     },
     stdio: ["ignore", "inherit", "inherit"],
@@ -67,8 +73,16 @@ async function main(): Promise<void> {
 
   try {
     await waitForPort(port);
+    await waitForPort(adminPort);
     const url = `http://127.0.0.1:${port}`;
     out(`Server ready at ${url}`);
+    // Same as `relata token create`: mint an API key on the admin listener.
+    const minted = await fetch(`http://127.0.0.1:${adminPort}/admin/tokens`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ description: "ephemeral-example" }),
+    });
+    const token = String(((await minted.json()) as { secret?: unknown }).secret ?? "");
     const relata = createClient(url, { bearerToken: token, defaultPurpose: "analytics" });
     const health = await relata.health();
     out(`Health: ${JSON.stringify(health)}`);

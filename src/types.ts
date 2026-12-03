@@ -87,8 +87,9 @@ export interface RelataClientOptions {
   adminBaseUrl?: string;
 
   /**
-   * Bearer token for the `Authorization` header.
-   * Required when the server is started with `RELATA_BEARER_TOKEN` set.
+   * API key for the `Authorization: Bearer` header, created with
+   * `relata token create`. Required by any server that is not an open
+   * loopback dev node.
    */
   bearerToken?: string;
 
@@ -96,9 +97,10 @@ export interface RelataClientOptions {
    * Default purpose declared with every query when the caller does not
    * specify one explicitly.
    *
-   * Every Relata query **must** declare a purpose registered in the tenant's
-   * `PurposeRegistry` (SPECS §5.22.4). Common values: `"analytics"`,
-   * `"audit"`, `"analysis"`, `"compliance_review"`.
+   * PURPOSE is optional on the server: with no default and no per-call
+   * purpose, queries are sent without one. Also used by `graphql()` (as the
+   * `x-relata-purpose` header) and the graph and identity helpers. Common
+   * values: `"analytics"`, `"audit"`, `"analysis"`, `"compliance_review"`.
    */
   defaultPurpose?: string;
 
@@ -270,10 +272,10 @@ export interface QueryOptions {
 
   /**
    * Purpose token declared for this query.
-   * Falls back to `RelataClientOptions.defaultPurpose` when omitted.
-   *
-   * The server rejects any query with a missing or unregistered purpose
-   * (HTTP 400, `PurposeError`).
+   * Falls back to `RelataClientOptions.defaultPurpose` when omitted; with
+   * neither set, no purpose is sent (PURPOSE is optional on the server). A
+   * strict-mode server rejects a missing or unregistered purpose (HTTP 400,
+   * `PurposeError`).
    */
   purpose?: string;
 

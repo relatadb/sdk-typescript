@@ -255,7 +255,8 @@ export class IngestClient extends TypedClientBase {
    *   key and rows replays the recorded response without a second write; a
    *   different body is `409 idempotency-conflict`.
    * - `durability` — `"sync"` sends `X-Relata-Durability: sync` (WAL fsynced
-   *   before the response).
+   *   before the response) on both the plain `/v1/ingest` route and
+   *   `/v1/ingest/bulk` (#7183).
    * - `sourceCheckpoint` — `{ source, position, expected_position? }`; the
    *   server advances the durable checkpoint only after a successful
    *   synchronous write (requires `durability: "sync"`).
@@ -315,12 +316,19 @@ export class IngestClient extends TypedClientBase {
       );
     }
     const body = rows.map((r) => JSON.stringify(r)).join("\n");
+    // #7183: the plain door honours `X-Relata-Durability: sync` too (the ack is
+    // held until the rows are WAL-synced and applied), so a durable request is
+    // never downgraded to a queued one just because no envelope option was set.
+    const plainHeaders: Record<string, string> = {
+      ...(this.#detectHeader(opts.detectPacks) ?? {}),
+    };
+    if (opts.durability) plainHeaders["X-Relata-Durability"] = opts.durability;
     return this._sendRaw(
       "POST",
       this.paramsPath(objectType, opts.purpose),
       body,
       "application/x-ndjson",
-      this.#detectHeader(opts.detectPacks),
+      Object.keys(plainHeaders).length > 0 ? plainHeaders : undefined,
     );
   }
 

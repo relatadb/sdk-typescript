@@ -372,9 +372,10 @@ export class ValidationError extends RelataError {
  * when the server includes it in the error envelope. `retryAfterSeconds` is
  * populated from the `Retry-After` header.
  *
- * `RateLimitedError` extends this class; `mapHttpError` emits the richer
- * `RateLimitedError` for HTTP 429 so existing `catch (e instanceof QuotaError)`
- * callers keep working while new callers can catch the v1.1 name.
+ * `mapHttpError` emits this class for a 429 whose problem code names a quota
+ * (`quota-exceeded`, `*-quota-exceeded`, `REL_QUOTA`) and `RateLimitedError`
+ * for a plain throttle (#7183). `RateLimitedError` extends this class, so
+ * `catch (e instanceof QuotaError)` still catches every 429.
  */
 export class QuotaError extends RelataError {
   /** Cost units consumed by the query that hit the cap (if reported). */
@@ -721,6 +722,11 @@ function mapHttpErrorByStatus(
     case 422:
       return new ValidationError(serverMessage, { queryId, ...rfc7807 });
     case 429:
+      // #7183: a quota problem (`quota-exceeded`, `*-quota-exceeded`, `REL_QUOTA`)
+      // is a QuotaError; a plain throttle (`rate-limited`) is a RateLimitedError.
+      if (isQuotaProblem(code, typeUrl)) {
+        return new QuotaError(serverMessage, costUnits, retryAfterSeconds, queryId, rfc7807);
+      }
       return new RateLimitedError(serverMessage, retryAfterSeconds, {
         costUnits,
         queryId,
@@ -741,6 +747,21 @@ function mapHttpErrorByStatus(
         rfc7807,
       );
   }
+}
+
+/**
+ * @internal True when a 429 problem names a quota rather than a rate limit
+ * (#7183): the catalogue's `quota-exceeded`, `rule-quota-exceeded`,
+ * `upload-quota-exceeded`, `media-work-quota-exceeded` and the query engine's
+ * `REL_QUOTA`, on the `code` member or the last segment of the `type` URL.
+ */
+export function isQuotaProblem(code: string | undefined, typeUrl: string | undefined): boolean {
+  if (code !== undefined && code.toLowerCase().includes("quota")) return true;
+  if (typeUrl !== undefined) {
+    const last = typeUrl.replace(/\/+$/, "").split("/").pop() ?? "";
+    return last.toLowerCase().includes("quota");
+  }
+  return false;
 }
 
 /** @internal Shared problem/header metadata for specialized HTTP clients. */

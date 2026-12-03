@@ -1,6 +1,13 @@
 /**
  * Ephemeral Relata server helper for integration tests (Node.js only).
  *
+ * The server starts with a boot `RELATA_BEARER_TOKEN` and a
+ * `RELATA_ADMIN_TOKEN` (it refuses to start without both); the helper then
+ * mints a real API key on the loopback admin listener (`POST /admin/tokens`,
+ * the same as `relata token create`). `token` is that API key: 3.0 never
+ * accepts `RELATA_BEARER_TOKEN` or `RELATA_ADMIN_TOKEN` on a data request
+ * (#7183).
+ *
  * Usage (Jest / Vitest):
  *
  * ```ts
@@ -51,28 +58,63 @@ async function waitReady(port: number, timeoutMs = 10_000): Promise<void> {
 
 export interface EphemeralServer {
   port: number;
+  /** API key minted on the admin listener; use it as the client's `bearerToken`. */
   token: string;
   baseUrl: string;
+  /** Loopback admin listener (`RELATA_ADMIN_BIND`). */
+  adminUrl: string;
+  /** Admin token for `/admin/*` calls on `adminUrl`. */
+  adminToken: string;
   stop(): void;
 }
 
-/** Spawn a `relata serve` process on a random port and resolve when ready. */
+/**
+ * Spawn a `relata serve` process on a random port, mint an API key, and
+ * resolve when ready.
+ */
 export async function spawnEphemeral(): Promise<EphemeralServer> {
   const port = await freePort();
-  const token = process.env['RELATA_TEST_TOKEN'] ?? 'relata-test';
+  const adminPort = await freePort();
+  const bootToken = process.env['RELATA_TEST_BOOT_TOKEN'] ?? 'relata-test-boot';
+  const adminToken = process.env['RELATA_TEST_ADMIN_TOKEN'] ?? 'relata-test-admin';
   const bin = process.env['RELATA_BIN'] ?? 'relata';
 
   const proc = child_process.spawn(bin, ['serve'], {
-    env: { ...process.env, RELATA_PORT: String(port), RELATA_BEARER_TOKEN: token, RELATA_LOG_LEVEL: 'warn' },
+    env: {
+      ...process.env,
+      RELATA_PORT: String(port),
+      RELATA_ADMIN_BIND: `127.0.0.1:${adminPort}`,
+      RELATA_BEARER_TOKEN: bootToken,
+      RELATA_ADMIN_TOKEN: adminToken,
+      RELATA_LOG_LEVEL: 'warn',
+    },
     stdio: 'ignore',
   });
 
-  await waitReady(port);
+  const adminUrl = `http://127.0.0.1:${adminPort}`;
+  let token: string;
+  try {
+    await waitReady(port);
+    await waitReady(adminPort);
+    const resp = await fetch(`${adminUrl}/admin/tokens`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: 'sdk-typescript-ephemeral' }),
+    });
+    if (!resp.ok) throw new Error(`minting an API key failed: HTTP ${resp.status}`);
+    token = String(((await resp.json()) as { secret?: unknown }).secret ?? '');
+    if (token === '') throw new Error('minting an API key returned no secret');
+  } catch (err) {
+    proc.kill();
+    throw err;
+  }
 
   return {
     port,
     token,
     baseUrl: `http://127.0.0.1:${port}`,
+    adminUrl,
+    adminToken,
     stop: () => { proc.kill(); },
   };
 }

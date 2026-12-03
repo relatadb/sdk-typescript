@@ -108,7 +108,12 @@ export {
 // #3211: shared SQL-building guards live in `_sql.ts` so every SQL-building
 // module shares one identifier allowlist, one metric allowlist, and one
 // string-literal escaper without a runtime circular import.
-import { escapeSqlString, injectMatcherHint, sqlLiteral } from "./_sql.ts";
+import {
+  escapeSqlString,
+  injectMatcherHint,
+  rewriteQuestionMarkParams,
+  sqlLiteral,
+} from "./_sql.ts";
 import { decodeResponseBody, readCappedResponseBody } from "./_body.ts";
 import { dnsTunnelDetect as runDnsTunnelDetect, type DnsTunnelOptions } from "./dns-tunnel.ts";
 
@@ -260,9 +265,10 @@ export class RelataClient {
   /**
    * Execute a SQL query against Relata and return typed rows.
    *
-   * Every query **must** have a `purpose` — either supplied here or set as
-   * `defaultPurpose` on the client. The server rejects purposeless queries
-   * with HTTP 400 (`PurposeError`).
+   * The `purpose` is the per-call value, else the client's `defaultPurpose`.
+   * PURPOSE is optional on the server, so with neither set the query is sent
+   * without one and the server's purpose mode decides (#7183); a strict-mode
+   * server answers HTTP 400 (`PurposeError`).
    *
    * The wire shape returned by `POST /v1/query` is normalised so callers always
    * see `rows` as a list of row objects, regardless of whether the server
@@ -289,7 +295,7 @@ export class RelataClient {
     * @returns Typed query result with `rows`, `queryId`, `elapsedMs`,
     *          `rowCount`, `columns`.
    *
-   * @throws {PurposeError} No purpose declared or purpose not in PurposeRegistry.
+   * @throws {PurposeError} The server rejected the declared (or missing) purpose.
    * @throws {AuthError} Bearer token missing or invalid.
    * @throws {ForbiddenError} Cedar ACL denies access to requested data.
    * @throws {NotFoundError} Requested resource does not exist (HTTP 404).
@@ -325,26 +331,9 @@ export class RelataClient {
     sql: string,
     options?: QueryOptions,
   ): Promise<QueryResult<T>> {
-    const purpose = options?.purpose ?? this.#defaultPurpose;
-
-    // Validate purpose client-side to give a helpful message before hitting the wire.
-    if (!purpose) {
-      throw new PurposeError(
-        undefined,
-        "purpose field is required",
-      );
-    }
-
     const wire = await this.#post<WireQueryResponse>(
       "/v1/query",
-      {
-        purpose,
-        sql: injectMatcherHint(sql, options?.matcher),
-        ...(options?.queryVector !== undefined ? { query_vector: options.queryVector } : {}),
-        ...(options?.queryVectorModel !== undefined
-          ? { query_vector_model: options.queryVectorModel }
-          : {}),
-      },
+      this.#queryBody(sql, options),
       options?.timeoutMs,
       options?.dialect ? { "x-query-dialect": options.dialect } : undefined,
     );
@@ -400,22 +389,24 @@ export class RelataClient {
    *
    * @typeParam T - Row shape. Defaults to `Record<string, unknown>`.
    * @param sql - SQL string with `$N` positional placeholders.
+   * `?` placeholders outside string literals are rewritten to `$1`, `$2`, …
+   * before sending, as in the Python SDK.
+   *
    * @param params - Values to bind, in order. Null maps to SQL NULL.
-   * @param options - Optional per-call overrides (purpose, timeout).
+   * @param options - Optional per-call overrides: purpose, timeout, matcher,
+   *   `dialect` (sent as `x-query-dialect`), `queryVector` / `queryVectorModel`
+   *   (#7183: honoured here exactly as in {@link query}).
    */
   async queryWithParams<T = Record<string, unknown>>(
     sql: string,
     params: unknown[],
     options?: QueryOptions,
   ): Promise<QueryResult<T>> {
-    const purpose = options?.purpose ?? this.#defaultPurpose;
-    if (!purpose) {
-      throw new PurposeError(undefined, "purpose field is required");
-    }
     const wire = await this.#post<WireQueryResponse>(
       "/v1/query",
-      { purpose, sql: injectMatcherHint(sql, options?.matcher), params },
+      { ...this.#queryBody(rewriteQuestionMarkParams(sql), options), params },
       options?.timeoutMs,
+      options?.dialect ? { "x-query-dialect": options.dialect } : undefined,
     );
     let rows: unknown[];
     if (Array.isArray(wire.data)) {
@@ -994,13 +985,13 @@ export class RelataClient {
       mode === undefined
         ? `RESOLVE_IDENTITY('${escaped}')`
         : `RESOLVE_IDENTITY('${escaped}', MODE => '${mode}')`;
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql });
   }
 
   /** Detect identities in free text via SmartIngest. */
   async detectIdentities(text: string, purpose?: string): Promise<Record<string, unknown>> {
     const sql = `DETECT_IDENTITIES('${escapeSqlString(text)}')`;
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql });
   }
 
   /** Request scoped GDPR erasure. Controller access revocation is not certified cryptographic erasure; inspect receipt_scope and incomplete copy states. */
@@ -1060,7 +1051,7 @@ export class RelataClient {
   /** Resolve an identity to its full cluster of linked identifiers. */
   async identityCluster(value: string, purpose?: string): Promise<Record<string, unknown>> {
     const sql = `RESOLVE_IDENTITY('${escapeSqlString(value)}', MODE => 'cluster')`;
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql });
   }
 
   /**
@@ -1074,7 +1065,7 @@ export class RelataClient {
     const sql = `SAME_IDENTITY('${ca}', '${cb}')`;
     const wire = await this.#post<{ data?: Array<Record<string, unknown>> }>(
       "/v1/query",
-      { purpose: purpose ?? "analytics", sql },
+      { purpose: this.#helperPurpose(purpose), sql },
     );
     return Boolean(Array.isArray(wire.data) && wire.data[0]?.["match"]);
   }
@@ -1084,7 +1075,7 @@ export class RelataClient {
     const a = escapeSqlString(idA);
     const b = escapeSqlString(idB);
     const sql = `FUSE_IDENTITIES('${a}', '${b}')`;
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql });
   }
 
   /** Ontological unmerge — inverse of fuseIdentities (#967). */
@@ -1092,14 +1083,14 @@ export class RelataClient {
     const a = escapeSqlString(idA);
     const b = escapeSqlString(idB);
     const sql = `SPLIT_IDENTITIES('${a}', '${b}')`;
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql });
   }
 
   // ── Graph algorithm operators (#967) ─────────────────────────────────────
 
   async graphDijkstra(objectType: string, fromId: string, toId: string, purpose?: string): Promise<Record<string, unknown>> {
     const sql = `GRAPH_DIJKSTRA(${sqlLiteral(objectType)}, FROM => ${sqlLiteral(fromId)}, TO => ${sqlLiteral(toId)})`;
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql });
   }
 
   /**
@@ -1147,24 +1138,24 @@ export class RelataClient {
     if (opts?.damping !== undefined) parts.push(`, DAMPING => ${opts.damping}`);
     if (opts?.maxIter !== undefined) parts.push(`, MAX_ITER => ${opts.maxIter}`);
     parts.push(")");
-    return this.#post("/v1/query", { purpose: opts?.purpose ?? "analytics", sql: parts.join("") });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(opts?.purpose), sql: parts.join("") });
   }
 
   async graphSCC(objectType: string, purpose?: string): Promise<Record<string, unknown>> {
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql: `GRAPH_SCC(${sqlLiteral(objectType)})` });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql: `GRAPH_SCC(${sqlLiteral(objectType)})` });
   }
 
   async graphCycles(objectType: string, purpose?: string): Promise<Record<string, unknown>> {
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql: `GRAPH_CYCLES(${sqlLiteral(objectType)})` });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql: `GRAPH_CYCLES(${sqlLiteral(objectType)})` });
   }
 
   async graphCommunity(objectType: string, purpose?: string): Promise<Record<string, unknown>> {
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql: `GRAPH_COMMUNITY(${sqlLiteral(objectType)})` });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql: `GRAPH_COMMUNITY(${sqlLiteral(objectType)})` });
   }
 
   async graphNodeSimilarity(objectType: string, node: string, purpose?: string): Promise<Record<string, unknown>> {
     const sql = `GRAPH_NODE_SIMILARITY(${sqlLiteral(objectType)}, NODE => ${sqlLiteral(node)})`;
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql });
   }
 
   /**
@@ -1173,11 +1164,11 @@ export class RelataClient {
    */
   async graphLinkPredict(objectType: string, from: string, to: string, purpose?: string): Promise<Record<string, unknown>> {
     const sql = `GRAPH_LINK_PREDICT(${sqlLiteral(objectType)}, FROM => ${sqlLiteral(from)}, TO => ${sqlLiteral(to)})`;
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql });
   }
 
   async graphTriangleCount(objectType: string, purpose?: string): Promise<Record<string, unknown>> {
-    return this.#post("/v1/query", { purpose: purpose ?? "analytics", sql: `TRIANGLE_COUNT(${sqlLiteral(objectType)})` });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(purpose), sql: `TRIANGLE_COUNT(${sqlLiteral(objectType)})` });
   }
 
   // ── Intelligence operators (#967) ────────────────────────────────────────
@@ -1188,7 +1179,7 @@ export class RelataClient {
     if (opts?.timeTolSecs !== undefined) parts.push(`TIME_TOL => ${opts.timeTolSecs * 1_000_000_000}`);
     if (opts?.minPoints !== undefined) parts.push(`MIN_POINTS => ${opts.minPoints}`);
     const sql = `CONVOY(${parts.join(", ")})`;
-    return this.#post("/v1/query", { purpose: opts?.purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(opts?.purpose), sql });
   }
 
   /**
@@ -1215,7 +1206,7 @@ export class RelataClient {
    */
   async geofence(fence: string, targetType: string, opts?: { purpose?: string }): Promise<Record<string, unknown>> {
     const sql = `GEOFENCE(${sqlLiteral(fence)}, TARGET_TYPE => ${sqlLiteral(targetType)})`;
-    return this.#post("/v1/query", { purpose: opts?.purpose ?? "analytics", sql });
+    return this.#post("/v1/query", { purpose: this.#helperPurpose(opts?.purpose), sql });
   }
 
   // Domain workflows such as vessel-track reconstruction are solution code.
@@ -1267,6 +1258,10 @@ export class RelataClient {
    *   {@link RelataError}) — never silently dropped. String values are bound
    *   as quoted literals, so variable content cannot inject SQL.
    * @param operationName Optional operation name (multi-operation documents).
+   * @param opts.purpose Purpose for this call; falls back to the client's
+   *   `defaultPurpose`. Sent as the `x-relata-purpose` header, the only place
+   *   the server reads a GraphQL purpose (#7183). With neither set no header
+   *   is sent and the server audits the call under its default purpose.
    * @returns The `data` field — an array of row objects for a query, or the
    *   `__schema` object for an introspection request.
    * @throws {RelataError} if the server returns a non-empty `errors` array.
@@ -1275,11 +1270,18 @@ export class RelataClient {
     query: string,
     variables?: Record<string, unknown>,
     operationName?: string,
+    opts: { purpose?: string } = {},
   ): Promise<unknown> {
     const body: Record<string, unknown> = { query };
     if (variables !== undefined) body["variables"] = variables;
     if (operationName !== undefined) body["operationName"] = operationName;
-    const wire = await this.#post<{ data?: unknown; errors?: { message?: string }[] }>("/v1/graphql", body);
+    const purpose = opts.purpose ?? this.#defaultPurpose;
+    const wire = await this.#post<{ data?: unknown; errors?: { message?: string }[] }>(
+      "/v1/graphql",
+      body,
+      undefined,
+      purpose ? { "x-relata-purpose": purpose } : undefined,
+    );
     if (wire.errors && wire.errors.length > 0) {
       const msg = wire.errors[0]?.message ?? "graphql error";
       throw new RelataError(`graphql: ${msg}`, 200, msg);
@@ -1816,6 +1818,32 @@ export class RelataClient {
   // -------------------------------------------------------------------------
   // Internal HTTP helpers
   // ---------------------------------------------------------------------------
+
+  /**
+   * @internal `/v1/query` body shared by `query` and `queryWithParams`:
+   * purpose only when one is set (per-call, else the client default; #7183),
+   * the matcher hint, and the ready query vector.
+   */
+  #queryBody(sql: string, options: QueryOptions | undefined): Record<string, unknown> {
+    const purpose = options?.purpose ?? this.#defaultPurpose;
+    return {
+      ...(purpose ? { purpose } : {}),
+      sql: injectMatcherHint(sql, options?.matcher),
+      ...(options?.queryVector !== undefined ? { query_vector: options.queryVector } : {}),
+      ...(options?.queryVectorModel !== undefined
+        ? { query_vector_model: options.queryVectorModel }
+        : {}),
+    };
+  }
+
+  /**
+   * @internal Purpose for a SQL-operator helper (graph, identity): the
+   * per-call value, else the client's `defaultPurpose`, else `analytics`
+   * (#7183: the client default was previously skipped).
+   */
+  #helperPurpose(purpose: string | undefined): string {
+    return purpose ?? this.#defaultPurpose ?? "analytics";
+  }
 
   /** @internal */
   async #get<T>(path: string, timeoutMs?: number): Promise<T> {

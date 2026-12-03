@@ -38,7 +38,7 @@
  *
  * const checkpointer = new RelataCheckpointer({
  *   endpoint: process.env.RELATA_ENDPOINT!,
- *   token: process.env.RELATA_BEARER_TOKEN,
+ *   token: process.env.RELATA_API_KEY, // API key from `relata token create`
  * });
  *
  * const workflow = new StateGraph(MyAnnotation)

@@ -104,14 +104,13 @@ test("query: normalises the rich data-array wire shape", async () => {
   assert.equal(result.truncated, false);
 });
 
-test("query: throws PurposeError before hitting the wire when no purpose is set", async () => {
-  const { fetch, calls } = mockFetch({ body: {} });
+test("query: sends the query without a purpose when none is set (#7183)", async () => {
+  // PURPOSE is optional on the server; the client must not refuse client-side.
+  const { fetch, calls } = mockFetch({ body: { data: [], query_id: "q", elapsed_ms: 1 } });
   const relata = new RelataClient({ baseUrl: "http://x", fetch });
-  await assert.rejects(() => relata.query("SELECT * FROM Person"), (err: unknown) => {
-    assert.ok(err instanceof PurposeError, "should be PurposeError");
-    return true;
-  });
-  assert.equal(calls.length, 0, "should not have issued a request");
+  await relata.query("SELECT * FROM Person");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0]?.body ?? "{}"), { sql: "SELECT * FROM Person" });
 });
 
 // ---------------------------------------------------------------------------
@@ -572,9 +571,10 @@ test("RFC 7807: ConflictError (409) + ValidationError (422) classification", asy
 });
 
 test("RFC 7807: RateLimitedError (429) surfaces retryAfter from header", async () => {
+  // #7183: a plain throttle is a RateLimitedError; quota codes are QuotaError.
   const { fetch } = mockFetch({
     status: 429,
-    body: { detail: "quota exhausted", code: "REL_QUOTA" },
+    body: { detail: "too many requests", code: "rate-limited" },
     headers: { "retry-after": "30" },
   });
   const relata = new RelataClient({
