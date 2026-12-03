@@ -38,7 +38,9 @@
     "typecheck": "tsc --noEmit",
     "build": "tsup",
     "prepublishOnly": "npm run build",
-    "test": "node --experimental-strip-types --test \"src/**/*.test.ts\""
+    "test": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
+    "test:functional": "node --experimental-strip-types --test \"tests/functional/*.functional.test.ts\"",
+    "typecheck:functional": "tsc -p tests/functional/tsconfig.json"
   },
   "keywords": [
     "relata",
